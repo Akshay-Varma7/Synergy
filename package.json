@@ -1,0 +1,26 @@
+{
+  "name": "synergy",
+  "version": "0.1.0",
+  "description": "Multi-quota AI orchestrator, contract-first worktree runner, and scope-flag ledger.",
+  "type": "module",
+  "bin": {
+    "synergy": "./dist/src/cli.js"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "npm run build && node --test dist/tests/*.test.js",
+    "demo": "npm run build && node dist/src/cli.js demo",
+    "synergy": "node dist/src/cli.js"
+  },
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "dependencies": {
+    "zod": "^3.24.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.2",
+    "typescript": "^5.7.2"
+  }
+}
