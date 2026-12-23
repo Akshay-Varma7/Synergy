@@ -55,6 +55,7 @@ function normalizePlanPayload(goal: string, raw: Record<string, unknown>, now: s
     modelTier: (ch.modelTier as ChunkTask["modelTier"]) ?? "balanced",
     effortLevel: (ch.effortLevel as ChunkTask["effortLevel"]) ?? "medium",
     contractRefs: Array.isArray(ch.contractRefs) ? ch.contractRefs.map(String) : [],
+    tags: Array.isArray(ch.tags) ? ch.tags.map(String) : [],
     dependsOn: Array.isArray(ch.dependsOn) ? ch.dependsOn.map(String) : [],
     ownershipGlobs: Array.isArray(ch.ownershipGlobs) && ch.ownershipGlobs.length > 0
       ? ch.ownershipGlobs.map(String)
@@ -65,6 +66,7 @@ function normalizePlanPayload(goal: string, raw: Record<string, unknown>, now: s
     capabilityKey: typeof ch.capabilityKey === "string" ? ch.capabilityKey : undefined,
     state: "QUEUED",
     assignedSlotId: null,
+    assignee: null,
     checkpoint: null,
     createdAt: now,
   }));
@@ -126,12 +128,27 @@ export function generatePlanWithAgy(goal: string, repoRoot: string): ExecutionPl
   );
 
   const envelope = JSON.parse(raw) as Record<string, unknown>;
-  const payload =
-    envelope.result && typeof envelope.result === "object"
-      ? (envelope.result as Record<string, unknown>)
-      : typeof envelope.result === "string"
-        ? (JSON.parse(envelope.result) as Record<string, unknown>)
-        : envelope;
+  const parseJsonString = (s: string): Record<string, unknown> => {
+    const cleaned = s.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "");
+    return JSON.parse(cleaned) as Record<string, unknown>;
+  };
+
+  let payload: Record<string, unknown>;
+  if (envelope.structured_output && typeof envelope.structured_output === "object") {
+    payload = envelope.structured_output as Record<string, unknown>;
+  } else if (envelope.result && typeof envelope.result === "object") {
+    const r = envelope.result as Record<string, unknown>;
+    payload =
+      r.structured_output && typeof r.structured_output === "object"
+        ? (r.structured_output as Record<string, unknown>)
+        : r;
+  } else if (typeof envelope.result === "string") {
+    payload = parseJsonString(envelope.result);
+  } else if (typeof envelope.response === "string") {
+    payload = parseJsonString(envelope.response);
+  } else {
+    payload = envelope;
+  }
 
   return normalizePlanPayload(goal, payload, new Date().toISOString());
 }

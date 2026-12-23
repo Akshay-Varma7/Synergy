@@ -164,6 +164,7 @@ export function processScopeFlag(
     modelTier: "balanced",
     effortLevel: "medium",
     contractRefs: raw.contractRef ? [raw.contractRef] : [],
+    tags: [],
     dependsOn: [],
     ownershipGlobs: raw.suggestedGlobs,
     readOnlyPaths: ["."],
@@ -172,6 +173,7 @@ export function processScopeFlag(
     capabilityKey: capKey,
     state: "UNASSIGNED",
     assignedSlotId: null,
+    assignee: null,
     checkpoint: null,
     createdAt: now,
   };

@@ -36,6 +36,32 @@ export const QuotaSnapshotSchema = z.object({
 });
 export type QuotaSnapshot = z.infer<typeof QuotaSnapshotSchema>;
 
+export const ContainerRuntimeSchema = z.enum(["auto", "docker", "podman"]);
+export type ContainerRuntime = z.infer<typeof ContainerRuntimeSchema>;
+
+export const ContainerSlotConfigSchema = z.object({
+  runtime: ContainerRuntimeSchema.default("auto"),
+  image: z.string().min(1),
+  homeDir: z.string().min(1),
+  containerWorkdir: z.string().default("/workspace"),
+  containerHome: z.string().default("/home/synergy"),
+  network: z.string().optional(),
+  extraArgs: z.array(z.string()).default([]),
+  agyBinary: z.string().default("agy"),
+  hostAgyPath: z.string().optional(),
+});
+export type ContainerSlotConfig = z.infer<typeof ContainerSlotConfigSchema>;
+
+export const TokenUsageSchema = z.object({
+  inputTokens: z.number().int().min(0).default(0),
+  outputTokens: z.number().int().min(0).default(0),
+  thinkingTokens: z.number().int().min(0).default(0),
+  cacheReadTokens: z.number().int().min(0).default(0),
+  totalTokens: z.number().int().min(0).default(0),
+  numTurns: z.number().int().min(0).default(0),
+});
+export type TokenUsage = z.infer<typeof TokenUsageSchema>;
+
 export const WorkerSlotSchema = z.object({
   slotId: z.string(),
   displayName: z.string(),
@@ -46,6 +72,7 @@ export const WorkerSlotSchema = z.object({
   maxConcurrency: z.number().int().positive().default(1),
   activeChunks: z.number().int().min(0).default(0),
   recentFailureRate: z.number().min(0).max(1).default(0),
+  container: ContainerSlotConfigSchema.optional(),
 });
 export type WorkerSlot = z.infer<typeof WorkerSlotSchema>;
 
@@ -92,10 +119,11 @@ export const ChunkTaskSchema = z.object({
   goalId: z.string(),
   title: z.string(),
   description: z.string(),
-  source: z.enum(["planned", "missing_dependency"]).default("planned"),
+  source: z.enum(["planned", "missing_dependency", "issue_proposal"]).default("planned"),
   modelTier: ModelTierSchema.default("balanced"),
   effortLevel: EffortLevelSchema.default("medium"),
   contractRefs: z.array(z.string()).default([]),
+  tags: z.array(z.string()).default([]),
   dependsOn: z.array(z.string()).default([]),
   ownershipGlobs: z.array(z.string()).min(1),
   readOnlyPaths: z.array(z.string()).default([]),
@@ -104,6 +132,7 @@ export const ChunkTaskSchema = z.object({
   capabilityKey: z.string().optional(),
   state: ChunkStateSchema.default("QUEUED"),
   assignedSlotId: z.string().nullable().default(null),
+  assignee: z.string().nullable().default(null),
   checkpoint: CheckpointSchema.nullable().default(null),
   createdAt: z.string(),
 });
@@ -170,6 +199,7 @@ export const UsageDeltaSchema = z.object({
   after: QuotaSnapshotSchema.nullable(),
   window5hDeltaPct: z.number().nullable(),
   windowWeeklyDeltaPct: z.number().nullable(),
+  tokens: TokenUsageSchema.nullable().optional(),
   durationMs: z.number().int().min(0),
   succeeded: z.boolean(),
   failoverFromSlotId: z.string().nullable().default(null),
@@ -199,6 +229,108 @@ export const OwnershipLeaseSchema = z.object({
 });
 export type OwnershipLease = z.infer<typeof OwnershipLeaseSchema>;
 
+// --- Phase 2 & 3: The Kingdom & The Bridge schemas ---
+
+export const QuotaTierSchema = z.enum(["HIGH", "MED", "LOW", "EXHAUSTED", "UNKNOWN"]);
+export type QuotaTier = z.infer<typeof QuotaTierSchema>;
+
+export const TeammatePresenceSchema = z.object({
+  teammateId: z.string(),
+  displayName: z.string(),
+  skills: z.array(z.string()).default([]),
+  activeTaskIds: z.array(z.string()).default([]),
+  activeContracts: z.array(z.string()).default([]),
+  quotaTier: QuotaTierSchema.default("UNKNOWN"),
+  resetsAt: z.string().nullable().default(null),
+  lastActiveAt: z.string(),
+  lastHeartbeatAt: z.string(),
+});
+export type TeammatePresence = z.infer<typeof TeammatePresenceSchema>;
+
+export const ConflictSeveritySchema = z.enum([
+  "NONE",
+  "LOW_OVERLAP",
+  "CONTRACT_BREAKING",
+  "GOAL_CONFLICT",
+]);
+export type ConflictSeverity = z.infer<typeof ConflictSeveritySchema>;
+
+export const ConflictReportSchema = z.object({
+  severity: ConflictSeveritySchema,
+  overlappingPaths: z.array(z.string()).default([]),
+  affectedTasks: z.array(z.string()).default([]),
+  affectedContracts: z.array(z.string()).default([]),
+  suggestedResolutions: z.array(z.string()).default([]),
+  summary: z.string(),
+});
+export type ConflictReport = z.infer<typeof ConflictReportSchema>;
+
+export const IssueStatusSchema = z.enum([
+  "PENDING_ADMIN",
+  "APPROVED",
+  "DEFERRED",
+  "REJECTED",
+]);
+export type IssueStatus = z.infer<typeof IssueStatusSchema>;
+
+export const IssueProposalSchema = z.object({
+  issueId: z.string(),
+  author: z.string(),
+  title: z.string(),
+  description: z.string(),
+  targetPaths: z.array(z.string()).default([]),
+  contractId: z.string().optional(),
+  proposedContractChanges: z.array(z.string()).default([]),
+  breaking: z.boolean().default(false),
+  tags: z.array(z.string()).default([]),
+  verificationCmd: z.string().default("npm test"),
+  status: IssueStatusSchema.default("PENDING_ADMIN"),
+  conflictReport: ConflictReportSchema,
+  adminDecision: z.enum(["APPROVE", "DEFER", "REJECT"]).nullable().default(null),
+  resolutionNote: z.string().nullable().default(null),
+  spawnedTaskId: z.string().nullable().default(null),
+  assignedTo: z.string().nullable().default(null),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+});
+export type IssueProposal = z.infer<typeof IssueProposalSchema>;
+
+export const KingdomConfigSchema = z.object({
+  relayUrl: z.string().url(),
+  teammateId: z.string(),
+  displayName: z.string(),
+  skills: z.array(z.string()).default([]),
+  remoteName: z.string().default("origin"),
+  staleTaskMinutes: z.number().positive().default(20),
+  idleTeammateMinutes: z.number().positive().default(10),
+});
+export type KingdomConfig = z.infer<typeof KingdomConfigSchema>;
+
+export const KingdomStateSchema = z.object({
+  version: z.literal("0.2").default("0.2"),
+  goal: z.string().default("Hackathon Kingdom"),
+  integrationBranch: z.string().default("synergy/main"),
+  teammates: z.record(z.string(), TeammatePresenceSchema).default({}),
+  contracts: z.record(z.string(), ContractManifestSchema).default({}),
+  ownershipLedger: z.array(OwnershipLeaseSchema).default([]),
+  tasks: z.record(z.string(), ChunkTaskSchema).default({}),
+  issues: z.array(IssueProposalSchema).default([]),
+  updatedAt: z.string(),
+});
+export type KingdomState = z.infer<typeof KingdomStateSchema>;
+
+export const RelayEventSchema = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("hello"), kingdomGoal: z.string(), timestamp: z.string() }),
+  z.object({ type: z.literal("heartbeat"), teammate: TeammatePresenceSchema, timestamp: z.string() }),
+  z.object({ type: z.literal("task_assigned"), taskId: z.string(), assignee: z.string(), timestamp: z.string() }),
+  z.object({ type: z.literal("task_updated"), taskId: z.string(), state: ChunkStateSchema, timestamp: z.string() }),
+  z.object({ type: z.literal("contract_bumped"), contractId: z.string(), version: z.string(), timestamp: z.string() }),
+  z.object({ type: z.literal("issue_created"), issue: IssueProposalSchema, timestamp: z.string() }),
+  z.object({ type: z.literal("issue_resolved"), issue: IssueProposalSchema, timestamp: z.string() }),
+  z.object({ type: z.literal("sync_push"), branch: z.string(), author: z.string(), timestamp: z.string() }),
+]);
+export type RelayEvent = z.infer<typeof RelayEventSchema>;
+
 export const SynergyStateSchema = z.object({
   version: z.literal("0.1"),
   integrationBranch: z.string().default("synergy/main"),
@@ -210,6 +342,8 @@ export const SynergyStateSchema = z.object({
   mergeQueue: z.array(MergeQueueEntrySchema).default([]),
   usageHistory: z.array(UsageDeltaSchema).default([]),
   lastPlan: ExecutionPlanSchema.nullable().default(null),
+  kingdom: KingdomConfigSchema.optional(),
+  issues: z.array(IssueProposalSchema).default([]),
 });
 export type SynergyState = z.infer<typeof SynergyStateSchema>;
 
@@ -260,6 +394,19 @@ export const EXECUTION_PLAN_JSON_SCHEMA = {
         },
       },
     },
+  },
+} as const;
+
+/** Minimal JSON Schema for Layer 2 semantic conflict checks via headless `agy`. */
+export const SEMANTIC_CONFLICT_JSON_SCHEMA = {
+  type: "object",
+  required: ["hasConflict", "severity", "summary", "affectedTasks", "suggestedResolutions"],
+  properties: {
+    hasConflict: { type: "boolean" },
+    severity: { type: "string", enum: ["NONE", "LOW_OVERLAP", "GOAL_CONFLICT", "CONTRACT_BREAKING"] },
+    summary: { type: "string" },
+    affectedTasks: { type: "array", items: { type: "string" } },
+    suggestedResolutions: { type: "array", items: { type: "string" } },
   },
 } as const;
 

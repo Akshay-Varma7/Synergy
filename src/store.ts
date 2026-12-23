@@ -37,6 +37,7 @@ export function createEmptyState(): SynergyState {
     mergeQueue: [],
     usageHistory: [],
     lastPlan: null,
+    issues: [],
   };
 }
 

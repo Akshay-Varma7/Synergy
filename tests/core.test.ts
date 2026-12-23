@@ -90,6 +90,7 @@ test("ScopeFlag: unowned claim auto-expands; overlapping claim escalates to amen
     modelTier: "balanced",
     effortLevel: "medium",
     contractRefs: [],
+    tags: [],
     dependsOn: [],
     ownershipGlobs: ["src/client/**"],
     readOnlyPaths: ["."],
@@ -97,6 +98,7 @@ test("ScopeFlag: unowned claim auto-expands; overlapping claim escalates to amen
     verificationCmd: "true",
     state: "IN_PROGRESS",
     assignedSlotId: null,
+    assignee: null,
     checkpoint: null,
     createdAt: new Date().toISOString(),
   };
@@ -171,6 +173,7 @@ test("approveAmendment bumps semver and unpauses task", () => {
     modelTier: "light",
     effortLevel: "low",
     contractRefs: ["notes-api@1.0.0"],
+    tags: [],
     dependsOn: [],
     ownershipGlobs: ["src/client/**"],
     readOnlyPaths: ["."],
@@ -178,6 +181,7 @@ test("approveAmendment bumps semver and unpauses task", () => {
     verificationCmd: "true",
     state: "IN_PROGRESS",
     assignedSlotId: null,
+    assignee: null,
     checkpoint: null,
     createdAt: new Date().toISOString(),
   };
@@ -206,6 +210,7 @@ test("slot scoring prioritizes expiring-soonest quota & detects exhaustion", () 
     modelTier: "balanced",
     effortLevel: "medium",
     contractRefs: [],
+    tags: [],
     dependsOn: [],
     ownershipGlobs: ["src/**"],
     readOnlyPaths: [],
@@ -213,6 +218,7 @@ test("slot scoring prioritizes expiring-soonest quota & detects exhaustion", () 
     verificationCmd: "true",
     state: "QUEUED",
     assignedSlotId: null,
+    assignee: null,
     checkpoint: null,
     createdAt: new Date(nowMs).toISOString(),
   };

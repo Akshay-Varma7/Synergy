@@ -45,3 +45,25 @@ Right now in v0.1, you have two ways to use it: try the built-in simulation, or 
     synergy merge               # merge all passing chunks into synergy/main
     synergy merge <task-id>     # merge just one chunk
 
+  5. Benchmark & v0.2 Docker/Podman slots
+
+    synergy bench               # 3-mode mock benchmark (monolithic vs SERIAL vs PARALLEL)
+    synergy bench --real        # run the 3-mode benchmark against live local agy
+
+    # Build the isolated glibc worker image and register a Docker/Podman slot (never touches host keyring)
+    docker build -t synergy-agy:local .
+    synergy slot add slot-b --image synergy-agy:local --home ~/.synergy-slots/slot-b --agy-bin "$(which agy)" --runtime auto --concurrency 1
+    synergy slot list
+
+  6. Phase 2–3 Kingdom Relay, Visual Dashboard & Git Sync
+
+    synergy relay --port 4177 --goal "Hackathon MVP"      # start Express + WS relay + dashboard at http://127.0.0.1:4177/
+    synergy join http://localhost:4177 --name alice --skills backend
+    synergy next                                          # pull next assigned task + contracts (falls back to Git-only if offline)
+    synergy submit <task-id>                              # ownership gate + push branch + notify relay
+    synergy issue "Add /health endpoint" --files src/health/** --tags backend [--semantic]
+    synergy resolve <issue-id> --approve --auto           # auto-assigns idle teammate with quota headroom
+    synergy sync                                          # fetch & fast-forward synergy/main from remote
+    synergy watch                                         # WS-driven auto-sync with polling fallback
+
+

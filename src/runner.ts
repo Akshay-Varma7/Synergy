@@ -31,6 +31,7 @@ export interface RunReport {
   failedTasks: string[];
   spawnedMissingDeps: string[];
   failovers: number;
+  maxConcurrentRunning: number;
 }
 
 function runVerification(cmd: string, cwd: string): { ok: boolean; output: string } {
@@ -153,6 +154,7 @@ export async function executeQueue(
     failedTasks: [],
     spawnedMissingDeps: [],
     failovers: 0,
+    maxConcurrentRunning: 0,
   };
 
   if (opts.dryRun) {
@@ -168,49 +170,35 @@ export async function executeQueue(
     if (snap) slot.quotaSnapshot = snap;
   }
 
-  let progressed = true;
-  while (progressed) {
-    progressed = false;
+  const inFlight = new Map<string, Promise<void>>();
 
-    const runnable = Object.values(state.tasks).filter((t) => {
-      if (t.state !== "QUEUED" && t.state !== "UNASSIGNED") return false;
-      return t.dependsOn.every((depId) => {
-        const dep = state.tasks[depId];
-        return !dep || dep.state === "READY_TO_MERGE" || dep.state === "MERGED";
-      });
-    });
+  const runTaskOnSlot = async (
+    task: ChunkTask,
+    initialSlot: (typeof state.slots)[number],
+    initialAdapter: SlotAdapter
+  ): Promise<void> => {
+    const { worktreePath, branch } = createTaskWorktree(
+      repoRoot,
+      task.taskId,
+      state.integrationBranch
+    );
 
-    for (const task of runnable) {
-      const slot = selectBestSlot(state.slots, task);
-      if (!slot) {
-        log(`[pool] No healthy slot available for ${task.taskId}. Leaving in queue.`);
-        continue;
-      }
+    let attempts = task.checkpoint?.attempts ?? 0;
+    let failoverFromSlotId: string | null = null;
+    let activeSlot = initialSlot;
+    let activeAdapter = initialAdapter;
+    // Initial slot was already reserved before spawning this promise.
+    let slotReserved = true;
 
-      const adapter = adapters.get(slot.slotId);
-      if (!adapter) {
-        slot.status = "OFFLINE";
-        progressed = true;
-        continue;
-      }
-
-      progressed = true;
-      const { worktreePath, branch } = createTaskWorktree(
-        repoRoot,
-        task.taskId,
-        state.integrationBranch
-      );
-
-      let attempts = task.checkpoint?.attempts ?? 0;
-      let failoverFromSlotId: string | null = null;
-      let activeSlot = slot;
-      let activeAdapter = adapter;
-
+    try {
       while (attempts < maxAttempts) {
         attempts += 1;
         task.state = "IN_PROGRESS";
         task.assignedSlotId = activeSlot.slotId;
-        activeSlot.activeChunks += 1;
+        if (!slotReserved) {
+          activeSlot.activeChunks += 1;
+          slotReserved = true;
+        }
 
         log(`[run] ${task.taskId} -> slot=${activeSlot.slotId} (attempt ${attempts}/${maxAttempts})`);
         const res = await activeAdapter.runChunk({
@@ -220,6 +208,7 @@ export async function executeQueue(
         });
 
         activeSlot.activeChunks = Math.max(0, activeSlot.activeChunks - 1);
+        slotReserved = false;
         if (res.quotaAfter) activeSlot.quotaSnapshot = res.quotaAfter;
 
         state.usageHistory.push({
@@ -233,6 +222,7 @@ export async function executeQueue(
             res.quotaAfter,
             "windowWeeklyRemainingPct"
           ),
+          tokens: res.tokens ?? null,
           durationMs: res.durationMs,
           succeeded: res.ok,
           failoverFromSlotId,
@@ -280,6 +270,8 @@ export async function executeQueue(
           failoverFromSlotId = activeSlot.slotId;
           activeSlot = fallbackSlot;
           activeAdapter = fallbackAdapter;
+          activeSlot.activeChunks += 1;
+          slotReserved = true;
           report.failovers += 1;
           log(`[failover] Resuming ${task.taskId} on slot=${activeSlot.slotId} from compact checkpoint.`);
           continue;
@@ -414,12 +406,96 @@ export async function executeQueue(
         }
         break;
       }
-
+    } finally {
+      if (slotReserved) {
+        activeSlot.activeChunks = Math.max(0, activeSlot.activeChunks - 1);
+      }
       saveState(repoRoot, state);
     }
+  };
+
+  while (true) {
+    const runnable = Object.values(state.tasks).filter((t) => {
+      if (inFlight.has(t.taskId)) return false;
+      if (t.state !== "QUEUED" && t.state !== "UNASSIGNED") return false;
+      return t.dependsOn.every((depId) => {
+        const dep = state.tasks[depId];
+        return !dep || dep.state === "READY_TO_MERGE" || dep.state === "MERGED";
+      });
+    });
+
+    let launched = false;
+    for (const task of runnable) {
+      const slot = selectBestSlot(state.slots, task);
+      if (!slot) {
+        if (inFlight.size === 0) {
+          log(`[pool] No healthy slot available for ${task.taskId}. Leaving in queue.`);
+        }
+        continue;
+      }
+
+      const adapter = adapters.get(slot.slotId);
+      if (!adapter) {
+        slot.status = "OFFLINE";
+        launched = true;
+        continue;
+      }
+
+      // Reserve slot atomically before yielding to the event loop.
+      slot.activeChunks += 1;
+      task.state = "IN_PROGRESS";
+      task.assignedSlotId = slot.slotId;
+      launched = true;
+
+      const promise = runTaskOnSlot(task, slot, adapter).finally(() => {
+        inFlight.delete(task.taskId);
+      });
+      inFlight.set(task.taskId, promise);
+      if (inFlight.size > report.maxConcurrentRunning) {
+        report.maxConcurrentRunning = inFlight.size;
+      }
+    }
+
+    if (inFlight.size === 0) {
+      if (!launched) break;
+      continue;
+    }
+
+    await Promise.race(inFlight.values());
   }
 
   return report;
+}
+
+export function summarizeTokenBurn(state: SynergyState): {
+  inputTokens: number;
+  outputTokens: number;
+  thinkingTokens: number;
+  cacheReadTokens: number;
+  totalTokens: number;
+  turns: number;
+} {
+  return state.usageHistory.reduce(
+    (acc, u) => {
+      if (u.tokens) {
+        acc.inputTokens += u.tokens.inputTokens;
+        acc.outputTokens += u.tokens.outputTokens;
+        acc.thinkingTokens += u.tokens.thinkingTokens;
+        acc.cacheReadTokens += u.tokens.cacheReadTokens;
+        acc.totalTokens += u.tokens.totalTokens;
+        acc.turns += u.tokens.numTurns;
+      }
+      return acc;
+    },
+    {
+      inputTokens: 0,
+      outputTokens: 0,
+      thinkingTokens: 0,
+      cacheReadTokens: 0,
+      totalTokens: 0,
+      turns: 0,
+    }
+  );
 }
 
 export function formatUsageReport(state: SynergyState): string {
@@ -428,9 +504,17 @@ export function formatUsageReport(state: SynergyState): string {
   for (const u of state.usageHistory) {
     const delta =
       u.window5hDeltaPct !== null ? `${u.window5hDeltaPct}% (5h)` : "n/a (check agy usage --json)";
+    const tokenPart =
+      u.tokens && u.tokens.totalTokens > 0 ? ` | tokens=${u.tokens.totalTokens}` : "";
     const failover = u.failoverFromSlotId ? ` [resumed from ${u.failoverFromSlotId}]` : "";
     lines.push(
-      `  - ${u.taskId} | slot=${u.slotId} | ok=${u.succeeded} | burn=${delta} | ${u.durationMs}ms${failover}`
+      `  - ${u.taskId} | slot=${u.slotId} | ok=${u.succeeded} | burn=${delta}${tokenPart} | ${u.durationMs}ms${failover}`
+    );
+  }
+  const totals = summarizeTokenBurn(state);
+  if (totals.totalTokens > 0) {
+    lines.push(
+      `  Total tokens: ${totals.totalTokens} (in=${totals.inputTokens}, out=${totals.outputTokens}, think=${totals.thinkingTokens}, cache=${totals.cacheReadTokens}, turns=${totals.turns})`
     );
   }
   return lines.join("\n");
