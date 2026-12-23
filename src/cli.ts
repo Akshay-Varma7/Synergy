@@ -1,13 +1,13 @@
 #!/usr/bin/env node
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { confirmPlanInteractive, formatPlanSummary, generatePlanWithAgy } from "./planner.js";
 import { applyPlanToState, executeQueue, formatUsageReport } from "./runner.js";
 import { approveAmendment } from "./scope-flags.js";
 import { LocalAgyAdapter, MockSlotAdapter, type SlotAdapter } from "./slot-manager.js";
-import { initSynergyDir, loadState, saveState } from "./store.js";
+import { initSynergyDir, loadState, saveState, statePath } from "./store.js";
 import { isGitRepo, mergeTaskBranch } from "./worktree.js";
 
 function parseFlags(args: string[]): { positionals: string[]; flags: Set<string> } {
@@ -38,15 +38,35 @@ Usage:
 `);
 }
 
-function printStatus(repoRoot: string): void {
+async function printStatus(repoRoot: string): Promise<void> {
   const state = loadState(repoRoot);
+  let refreshed = false;
+
+  for (const s of state.slots) {
+    if (s.backendType === "local_agy") {
+      const snap = await new LocalAgyAdapter(s.slotId).getQuota();
+      if (snap) {
+        s.quotaSnapshot = snap;
+        refreshed = true;
+      }
+    }
+  }
+  if (refreshed && existsSync(statePath(repoRoot))) {
+    saveState(repoRoot, state);
+  }
+
   console.log(`Synergy v${state.version} | integration branch: ${state.integrationBranch}\n`);
 
   console.log("Slots:");
   for (const s of state.slots) {
     const q5 = s.quotaSnapshot?.window5hRemainingPct ?? null;
-    const quota = q5 !== null ? `${q5}% (5h)` : "unknown";
-    console.log(`  - ${s.slotId} [${s.backendType}] ${s.status} | quota=${quota}`);
+    const qw = s.quotaSnapshot?.windowWeeklyRemainingPct ?? null;
+    const parts: string[] = [];
+    if (q5 !== null) parts.push(`5h=${q5}%`);
+    if (qw !== null) parts.push(`weekly=${qw}%`);
+    if (s.quotaSnapshot?.resetsAt) parts.push(`resets=${s.quotaSnapshot.resetsAt}`);
+    const quota = parts.length > 0 ? parts.join(", ") : "unknown";
+    console.log(`  - ${s.slotId} [${s.backendType}] ${s.status} | ${quota}`);
   }
 
   const tasks = Object.values(state.tasks);
@@ -309,7 +329,7 @@ async function main(): Promise<void> {
   }
 
   if (cmd === "status") {
-    printStatus(repoRoot);
+    await printStatus(repoRoot);
     return;
   }
 

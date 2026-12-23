@@ -262,4 +262,40 @@ test("slot scoring prioritizes expiring-soonest quota & detects exhaustion", () 
   assert.equal(snap.confidence, "agy_usage_json");
   assert.equal(snap.window5hRemainingPct, 62);
   assert.equal(snap.windowWeeklyRemainingPct, 41);
+
+  // Real `agy usage --json` envelope with command.data.groups[].buckets[]
+  const realSnap = parseAgyUsageJson(
+    JSON.stringify({
+      status: "SUCCESS",
+      response: "Gemini Models\tWeekly Limit Remaining\t97%\nGemini Models\tFive Hour Limit Remaining\t91%\n",
+      command: {
+        name: "usage",
+        data: {
+          groups: [
+            {
+              name: "Gemini Models",
+              buckets: [
+                {
+                  id: "gemini-weekly",
+                  window: "weekly",
+                  remaining_fraction: 0.9716730713844299,
+                  reset_time: "2026-12-28T15:40:23Z",
+                },
+                {
+                  id: "gemini-5h",
+                  window: "5h",
+                  remaining_fraction: 0.9109603762626648,
+                  reset_time: "2026-12-22T16:44:47Z",
+                },
+              ],
+            },
+          ],
+        },
+      },
+    })
+  );
+  assert.equal(realSnap.confidence, "agy_usage_json");
+  assert.equal(realSnap.window5hRemainingPct, 91.1);
+  assert.equal(realSnap.windowWeeklyRemainingPct, 97.17);
+  assert.equal(realSnap.resetsAt, "2026-12-22T16:44:47Z");
 });

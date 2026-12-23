@@ -73,13 +73,61 @@ function findStringByKey(obj: unknown, keyRegex: RegExp): string | null {
   return null;
 }
 
-/** Parse `agy usage --json` defensively so minor CLI schema changes never crash Synergy. */
+interface AgyUsageBucket {
+  id?: string;
+  window?: string;
+  remaining_fraction?: number;
+  reset_time?: string;
+}
+
+interface AgyUsageEnvelope {
+  response?: string;
+  command?: {
+    name?: string;
+    data?: {
+      groups?: Array<{
+        name?: string;
+        buckets?: AgyUsageBucket[];
+      }>;
+    };
+  };
+}
+
+function fractionToPct(value: unknown): number | null {
+  if (typeof value !== "number" || !Number.isFinite(value)) return null;
+  if (value >= 0 && value <= 1) return Number((value * 100).toFixed(2));
+  if (value > 1 && value <= 100) return Number(value.toFixed(2));
+  return null;
+}
+
+/** Parse `agy usage --json` (exact command.data.groups[].buckets[] format, with generic fallback). */
 export function parseAgyUsageJson(rawStdout: string, now = new Date().toISOString()): QuotaSnapshot {
   try {
-    const parsed = JSON.parse(rawStdout) as unknown;
+    const parsed = JSON.parse(rawStdout) as AgyUsageEnvelope & Record<string, unknown>;
+    const groups = parsed.command?.data?.groups;
+
+    if (Array.isArray(groups) && groups.length > 0) {
+      const buckets = groups.flatMap((g) => (Array.isArray(g.buckets) ? g.buckets : []));
+      const fiveHourBucket = buckets.find((b) => b.window === "5h" || b.id?.includes("5h"));
+      const weeklyBucket = buckets.find((b) => b.window === "weekly" || b.id?.includes("weekly"));
+
+      const window5hRemainingPct = fractionToPct(fiveHourBucket?.remaining_fraction);
+      const windowWeeklyRemainingPct = fractionToPct(weeklyBucket?.remaining_fraction);
+      const resetsAt = fiveHourBucket?.reset_time ?? weeklyBucket?.reset_time ?? null;
+
+      return {
+        window5hRemainingPct,
+        windowWeeklyRemainingPct,
+        resetsAt,
+        rawSummary: (parsed.response ?? rawStdout).trim().slice(0, 400),
+        confidence: "agy_usage_json",
+        capturedAt: now,
+      };
+    }
+
     return {
-      window5hRemainingPct: findNumberByKey(parsed, /(5h|five.?hour|session|remaining).*(pct|percent|remaining)?/i),
-      windowWeeklyRemainingPct: findNumberByKey(parsed, /(week|7d).*(pct|percent|remaining)?/i),
+      window5hRemainingPct: findNumberByKey(parsed, /(5h|five.?hour|session).*(pct|percent|remaining|fraction)?/i),
+      windowWeeklyRemainingPct: findNumberByKey(parsed, /(week|7d).*(pct|percent|remaining|fraction)?/i),
       resetsAt: findStringByKey(parsed, /reset/i),
       rawSummary: rawStdout.trim().slice(0, 400),
       confidence: "agy_usage_json",
